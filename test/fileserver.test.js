@@ -230,7 +230,7 @@ test("fileserver GET with open-ended Range header returns 206", async (t) => {
   );
 
   const body = await res.arrayBuffer();
-  const expectedSize = INDEX_SIZE - 3500
+  const expectedSize = INDEX_SIZE - 3500;
   assert.equal(body.byteLength, expectedSize, `Body is ${expectedSize} bytes`);
 });
 

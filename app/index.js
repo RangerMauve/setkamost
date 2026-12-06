@@ -1,28 +1,16 @@
 import { app, BrowserWindow, Tray, Menu, ipcMain, dialog } from "electron";
 
 import { connect } from "node:net";
-import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import xdg from "xdg-portable";
-
 import { JsonRpc } from "../src/jsonrpc.js";
 import { Daemon } from "../src/daemon.js";
+import { defaultSocketPath, connectSocket } from "../src/platform.js";
 import Hyperdht from "hyperdht";
 import { HyperHttpProxy } from "../src/proxy.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-
-/** @type {import("xdg-portable").XDG} */
-// @ts-ignore default export is callable at runtime but types differ
-const xdgInstance = xdg;
-
-function defaultSocketPath() {
-  const baseDir = join(xdgInstance.state(), "setkamost");
-  return join(baseDir, "sock");
-}
 
 const SOCKET_PATH = defaultSocketPath();
 
@@ -90,19 +78,15 @@ function applyWindowDecorations(win) {
  */
 async function ensureDaemon() {
   // Try connecting to an existing daemon
-  await mkdir(dirname(SOCKET_PATH), { recursive: true });
-  if (existsSync(SOCKET_PATH)) {
-    try {
-      rpcClient = await connectToDaemon(SOCKET_PATH);
-      ownsDaemon = false;
-      const result = await rpcClient.call("list");
-      return result;
-    } catch {
-      // Existing socket but daemon not responding — will start a new one
-    }
+  try {
+    rpcClient = await connectToDaemon(SOCKET_PATH);
+    ownsDaemon = false;
+    const result = await rpcClient.call("list");
+    return result;
+  } catch {
+    // No running daemon — start one in-process
   }
 
-  // No running daemon — start one in-process
   const dht = new Hyperdht();
   const proxy = new HyperHttpProxy({ dht });
   const storagePath = app.getPath("userData");
@@ -120,13 +104,9 @@ async function ensureDaemon() {
  * @param {string} socketPath
  * @returns {Promise<JsonRpc>}
  */
-function connectToDaemon(socketPath) {
-  return new Promise((resolve, reject) => {
-    const socket = connect(socketPath, () => {
-      resolve(new JsonRpc(socket));
-    });
-    socket.on("error", reject);
-  });
+async function connectToDaemon(socketPath) {
+  const socket = await connectSocket(socketPath);
+  return new JsonRpc(socket);
 }
 
 app.whenReady().then(async () => {

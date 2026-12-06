@@ -35,9 +35,10 @@ src/
   proxy.js          HyperHttpProxy class — the core P2P proxy (local ports, remote URLs, folders)
   fileserver.js     makeFileServer() — standalone hyperdht static file server
   urls.js           makeURL/parseURL — hyper+http:// URL ↔ Buffer conversion
-  jsonrpc.js        JsonRpc class — Unix socket JSON-RPC protocol
-  daemon.js         Daemon class — Unix socket server wrapping the proxy + state persistence
-  service.js        systemd user service management (install/uninstall/status helpers)
+  jsonrpc.js        JsonRpc class — line-delimited JSON-RPC over a Duplex stream
+  platform.js       Platform abstraction — named pipe (Win) vs Unix socket, PID paths, connect helpers
+  daemon.js         Daemon class — IPC server wrapping the proxy + state persistence
+  service.js        Service management (systemd/launchd; Windows unsupported)
   cli.js            CLI commands (commander-based) — daemon start/stop/install/uninstall/status, expose-*, list
   index.js          Public library exports
 app/
@@ -79,11 +80,11 @@ Key methods:
 
 ### Daemon (`src/daemon.js`)
 
-Wraps the proxy behind a Unix domain socket JSON-RPC server. Persists `proxy.toJSON()` to `<storagePath>/state.json` after every mutation and on shutdown. Loads state on startup before accepting connections. Writes a PID file at `<socketPath>.pid`.
+Wraps the proxy behind an IPC JSON-RPC server (Unix domain socket on Linux/macOS, named pipe on Windows). Persists `proxy.toJSON()` to `<storagePath>/state.json` after every mutation and on shutdown. Loads state on startup before accepting connections. Writes a PID file (path from `platform.pidFilePath()`).
 
 ### Service (`src/service.js`)
 
-Cross-platform service management (systemd on Linux, launchd on macOS). Auto-detects via `process.platform`. Exports:
+Service management (systemd on Linux, launchd on macOS). Windows is unsupported — `installService`/`uninstallService` throw. Auto-detects via `process.platform`. Exports:
 - `generateUnitFile(execPath, scriptPath, socketPath)` → unit file content (systemd INI or plist XML)
 - `generateSystemdUnit(...)` / `generatePlist(...)` → individual generators
 - `installService({socketPath, start?})` → writes unit file, enables + optionally starts
@@ -97,7 +98,7 @@ Service identifiers:
 
 ### JSON-RPC (`src/jsonrpc.js`)
 
-Line-delimited JSON-RPC over a Unix socket. The Daemon registers handlers: `list`, `exposeLocalPort`, `exposeRemoteAsLocal`, `exposeFolder`.
+Line-delimited JSON-RPC over any Node.js Duplex stream (transport-agnostic). The Daemon registers handlers: `list`, `exposeLocalPort`, `exposeRemoteAsLocal`, `exposeFolder`.
 
 ### Electron App (`app/`)
 
@@ -108,14 +109,14 @@ Line-delimited JSON-RPC over a Unix socket. The Daemon registers handlers: `list
 
 ### CLI (`src/cli.js` + `bin/setkamost.js`)
 
-Commander-based. Commands: `daemon start`, `daemon stop`, `daemon install`, `daemon uninstall`, `daemon status`, `expose-local`, `expose-remote`, `expose-folder`, `list`. All accept `--socket <path>` (defaults to `$SETKAMOST_SOCKET` or `~/.local/state/setkamost/sock`). `daemon install` supports `--no-start`. `daemon install`/`uninstall` are cross-platform (systemd on Linux, launchd on macOS).
+Commander-based. Commands: `daemon start`, `daemon stop`, `daemon install`, `daemon uninstall`, `daemon status`, `expose-local`, `expose-remote`, `expose-folder`, `list`. All accept `--socket <path>` (defaults to `$SETKAMOST_SOCKET` or the platform default: `~/.local/state/setkamost/sock` on Unix, `\\.\pipe\setkamost` on Windows). `daemon install` supports `--no-start`. `daemon install`/`uninstall` are only available on Linux/macOS.
 
 ### Persistence
 
-- State file: `<storagePath>/state.json` (defaults to `~/.local/share/setkamost/state.json`)
-- Socket: `~/.local/state/setkamost/sock`
-- PID file: `<socket>.pid`
-- Uses `xdg-portable` for path resolution.
+- State file: `<storagePath>/state.json` (defaults to `~/.local/share/setkamost/state.json` on Unix, `%APPDATA%\xdg.data\setkamost\state.json` on Windows)
+- IPC endpoint: `~/.local/state/setkamost/sock` (Unix) or `\\.\pipe\setkamost` (Windows)
+- PID file: `<socket>.pid` (Unix) or `<state>/setkamost/setkamost.pid` (Windows)
+- Uses `xdg-portable` for path resolution. Platform-specific helpers in `src/platform.js`.
 
 ### Testing
 
@@ -183,3 +184,5 @@ The test: _"Would an agent reading only this file make a mistake or get confused
 - State persistence is best-effort: a corrupt or missing `state.json` will not prevent daemon startup.
 - The `#destroy` closures in the proxy maps capture the server handle — calling `destroy()` on an already-destroyed entry is not safe.
 - Electron tests require `xvfb-run` (X virtual framebuffer) — they will fail on headless CI without it.
+- On Windows, IPC uses **named pipes** (`\\.\pipe\setkamost`), not Unix sockets. All platform-specific path/connect logic lives in `src/platform.js` — don't hardcode `socketPath + ".pid"` or `fs.existsSync(socketPath)` outside that module.
+- Windows service management (`daemon install`/`uninstall`) is **not supported** — throws a clear error.

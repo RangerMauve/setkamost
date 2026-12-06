@@ -1,12 +1,17 @@
 import { Command } from "commander";
-import { connect } from "node:net";
 import { join, dirname, resolve } from "node:path";
-import { mkdir } from "node:fs/promises";
 
 import { JsonRpc } from "./jsonrpc.js";
 import { Daemon } from "./daemon.js";
 import { HyperHttpProxy } from "./proxy.js";
 import { installService, uninstallService } from "./service.js";
+import {
+  connectSocket,
+  defaultSocketPath,
+  fileExists,
+  pidFilePath,
+  prepareSocket,
+} from "./platform.js";
 
 import Hyperdht from "hyperdht";
 import xdg from "xdg-portable";
@@ -14,11 +19,6 @@ import xdg from "xdg-portable";
 /** @type {import("xdg-portable").XDG} */
 // @ts-ignore default export is callable at runtime but types differ
 const xdgInstance = xdg;
-
-function defaultSocketPath() {
-  const baseDir = join(xdgInstance.state(), "setkamost");
-  return join(baseDir, "sock");
-}
 
 /**
  * @returns {Command}
@@ -30,7 +30,7 @@ export function createProgram() {
     .description("Expose your HTTP services over peer to peer connections")
     .option(
       "--socket <path>",
-      "Socket path",
+      "IPC endpoint (socket path or named pipe)",
       process.env.SETKAMOST_SOCKET || defaultSocketPath(),
     );
 
@@ -43,7 +43,7 @@ export function createProgram() {
     .description("Start the daemon")
     .action(async (opts, cmd) => {
       const socketPath = /** @type {string} */ (cmd.optsWithGlobals().socket);
-      await mkdir(dirname(socketPath), { recursive: true });
+      await prepareSocket(socketPath);
       const dht = new Hyperdht();
       const proxy = new HyperHttpProxy({ dht });
       const storagePath = join(xdgInstance.data(), "setkamost");
@@ -65,10 +65,10 @@ export function createProgram() {
     .description("Stop the daemon")
     .action(async (opts, cmd) => {
       const socketPath = /** @type {string} */ (cmd.optsWithGlobals().socket);
-      const { existsSync, readFileSync } = await import("node:fs");
-      const pidPath = socketPath + ".pid";
+      const { readFileSync } = await import("node:fs");
+      const pidPath = pidFilePath(socketPath);
 
-      if (!existsSync(pidPath)) {
+      if (!(await fileExists(pidPath))) {
         console.error("No PID file found. Daemon may not be running.");
         process.exit(1);
       }
@@ -85,7 +85,7 @@ export function createProgram() {
 
   daemon
     .command("install")
-    .description("Install as a systemd user service")
+    .description("Install as a system service")
     .option("--no-start", "Install without starting the service")
     .action(async (opts, cmd) => {
       const socketPath = /** @type {string} */ (cmd.optsWithGlobals().socket);
@@ -108,7 +108,7 @@ export function createProgram() {
 
   daemon
     .command("uninstall")
-    .description("Remove the systemd user service")
+    .description("Remove the system service")
     .action(async () => {
       const { removed } = await uninstallService();
       if (removed) {
@@ -125,14 +125,14 @@ export function createProgram() {
       const socketPath = /** @type {string} */ (cmd.optsWithGlobals().socket);
 
       try {
-        const client = await connectRpc(socketPath);
-        client.destroy();
+        const socket = await connectSocket(socketPath);
+        socket.destroy();
         console.log(`running (socket: ${socketPath})`);
       } catch {
         // Socket not reachable — check for stale PID
-        const { existsSync, readFileSync } = await import("node:fs");
-        const pidPath = socketPath + ".pid";
-        if (existsSync(pidPath)) {
+        const { readFileSync } = await import("node:fs");
+        const pidPath = pidFilePath(socketPath);
+        if (await fileExists(pidPath)) {
           const pid = Number(readFileSync(pidPath, "utf8"));
           try {
             process.kill(pid, 0);
@@ -221,23 +221,7 @@ export function createProgram() {
  * @param {string} socketPath
  * @returns {Promise<JsonRpc>}
  */
-function connectRpc(socketPath) {
-  return new Promise((resolve, reject) => {
-    const socket = connect(socketPath, () => {
-      resolve(new JsonRpc(socket));
-    });
-    socket.on("error", (err) => {
-      const nodeErr = /** @type {Error & { code?: string }} */ (err);
-      if (nodeErr.code === "ECONNREFUSED" || nodeErr.code === "ENOENT") {
-        reject(
-          new Error(
-            `Could not connect to the setkamost daemon (socket: ${socketPath}).\n` +
-              `The daemon doesn't appear to be running. Start it with: setkamost daemon start`,
-          ),
-        );
-      } else {
-        reject(err);
-      }
-    });
-  });
+async function connectRpc(socketPath) {
+  const socket = await connectSocket(socketPath);
+  return new JsonRpc(socket);
 }

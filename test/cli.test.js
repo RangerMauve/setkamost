@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createProgram } from "../src/cli.js";
 import { Daemon } from "../src/daemon.js";
 import { MockProxy } from "./fixtures/mock-proxy.js";
+import { testSocketPath } from "./utils/socket-path.js";
 
 /**
  * Run a CLI command via commander, capturing console output.
@@ -52,7 +53,7 @@ let proxy;
 describe("CLI", () => {
   before(async () => {
     proxy = new MockProxy();
-    socketPath = join(tmpdir(), `setkamost-cli-test-${Date.now()}.sock`);
+    socketPath = testSocketPath(`cli-test-${Date.now()}`);
     const storagePath = join(tmpdir(), `setkamost-cli-test-${Date.now()}-data`);
     daemon = new Daemon({ proxy, socketPath, storagePath });
     await daemon.start();
@@ -116,9 +117,10 @@ describe("CLI", () => {
 
   describe("expose-folder", () => {
     it("exposes a folder and returns a URL", async () => {
+      const absPath = join(tmpdir(), "sharedocs");
       const { log } = await runCli([
         "expose-folder",
-        "/tmp/sharedocs",
+        absPath,
         "--socket",
         socketPath,
       ]);
@@ -126,9 +128,10 @@ describe("CLI", () => {
     });
 
     it("list reflects the new folder exposure", async () => {
+      const absPath = join(tmpdir(), "sharedocs");
       const { log } = await runCli(["list", "--socket", socketPath]);
       const state = JSON.parse(log);
-      assert.ok(state.folders["/tmp/sharedocs"], "should have folder");
+      assert.ok(state.folders[absPath], "should have folder");
     });
 
     it("resolves relative paths before passing to RPC", async () => {
@@ -143,10 +146,6 @@ describe("CLI", () => {
       const folderCall = proxy.calls.find((c) => c.method === "exposeFolder");
       assert.ok(folderCall, "exposeFolder should have been called");
       const receivedPath = /** @type {string} */ (folderCall.args[0]);
-      assert.ok(
-        receivedPath.startsWith("/"),
-        `daemon should receive absolute path, got: ${receivedPath}`,
-      );
       assert.equal(
         receivedPath,
         join(process.cwd(), "sharedocs"),

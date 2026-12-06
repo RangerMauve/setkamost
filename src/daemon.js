@@ -1,7 +1,13 @@
 import { createServer } from "node:net";
-import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, isAbsolute } from "node:path";
 import { JsonRpc } from "./jsonrpc.js";
+import {
+  cleanupSocket,
+  fileExists,
+  pidFilePath,
+  prepareSocket,
+} from "./platform.js";
 
 /**
  * @import {HyperHttpProxy} from "./proxy.js"
@@ -12,21 +18,7 @@ import { JsonRpc } from "./jsonrpc.js";
  */
 
 /**
- * Async existence check (fs/promises has no `exists`).
- * @param {string} path
- * @returns {Promise<boolean>}
- */
-async function fileExists(path) {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Unix domain socket server exposing proxy methods via JSON-RPC.
+ * Unix domain socket / Windows named pipe server exposing proxy methods via JSON-RPC.
  */
 export class Daemon {
   /** @type {ProxyMethods} */
@@ -41,7 +33,7 @@ export class Daemon {
   /**
    * @param {object} options
    * @param {ProxyMethods} options.proxy - Proxy instance to expose
-   * @param {string} options.socketPath - Path for the Unix domain socket
+   * @param {string} options.socketPath - Path for the IPC endpoint (Unix socket or Windows named pipe)
    * @param {string} options.storagePath - Directory used to persist state (state.json)
    */
   constructor({ proxy, socketPath, storagePath }) {
@@ -51,17 +43,15 @@ export class Daemon {
   }
 
   /**
-   * Start listening on the socket.
+   * Start listening on the IPC endpoint.
    * @returns {Promise<string>} Resolved socket path
    */
   async start() {
     // Restore persisted proxy state before accepting connections
     await this.#loadState();
 
-    // Clean up stale socket file
-    if (await fileExists(this.#socketPath)) {
-      await unlink(this.#socketPath);
-    }
+    // Create directories, remove stale socket file (Unix only)
+    await prepareSocket(this.#socketPath);
 
     return new Promise((resolve, reject) => {
       this.#server = createServer((socket) => {
@@ -75,7 +65,7 @@ export class Daemon {
 
       this.#server.listen(this.#socketPath, () => {
         // Write PID file, then signal ready once it's on disk
-        const pidPath = this.#socketPath + ".pid";
+        const pidPath = pidFilePath(this.#socketPath);
         writeFile(pidPath, String(process.pid))
           .then(() => resolve(this.#socketPath))
           .catch(reject);
@@ -103,7 +93,7 @@ export class Daemon {
     });
     await closed;
     this.#server = null;
-    await this.#cleanup();
+    await cleanupSocket(this.#socketPath);
   }
 
   /**
@@ -203,24 +193,6 @@ export class Daemon {
       );
     } catch {
       // Best effort — persistence must not break the RPC or shutdown
-    }
-  }
-
-  /**
-   * Clean up socket and PID files.
-   * @returns {Promise<void>}
-   */
-  async #cleanup() {
-    try {
-      const pidPath = this.#socketPath + ".pid";
-      if (await fileExists(pidPath)) {
-        await unlink(pidPath);
-      }
-      if (await fileExists(this.#socketPath)) {
-        await unlink(this.#socketPath);
-      }
-    } catch {
-      // Best effort cleanup
     }
   }
 }

@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 /**
  * @import {ProxyMethods} from "../../src/daemon.js"
  */
@@ -49,7 +51,7 @@ export class MockProxy {
    */
   async exposeFolder(rootFolder, _seed) {
     this.calls.push({ method: "exposeFolder", args: [rootFolder, _seed] });
-    const url = `hyper+http://mock${rootFolder.split("/").pop()}/`;
+    const url = `hyper+http://mock${basename(rootFolder)}/`;
     this.folders[rootFolder] = {
       seed: seedToHex(_seed, `folder:${rootFolder}`),
       url,
@@ -105,7 +107,7 @@ export class MockProxy {
     for (const [folder, seed] of Object.entries(state.folders ?? {})) {
       this.folders[folder] = {
         seed,
-        url: `hyper+http://mock${folder.split("/").pop()}/`,
+        url: `hyper+http://mock${basename(folder)}/`,
       };
     }
     this.remoteProxies = {};

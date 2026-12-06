@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Daemon } from "../src/daemon.js";
 import { JsonRpc } from "../src/jsonrpc.js";
 import { MockProxy } from "../test/fixtures/mock-proxy.js";
+import { testSocketPath } from "./utils/socket-path.js";
 
 /** @typedef {import("../src/daemon.js").ProxyMethods} ProxyMethods */
 
@@ -21,7 +22,7 @@ let proxy;
 describe("Daemon", () => {
   before(async () => {
     proxy = new MockProxy();
-    socketPath = join(tmpdir(), `setkamost-test-${Date.now()}.sock`);
+    socketPath = testSocketPath(`test-${Date.now()}`);
     const storagePath = join(tmpdir(), `setkamost-test-${Date.now()}-data`);
     daemon = new Daemon({ proxy, socketPath, storagePath });
   });
@@ -44,20 +45,29 @@ describe("Daemon", () => {
   }
 
   describe("lifecycle", () => {
-    it("starts and creates socket file", async () => {
+    it("starts and resolves socket path", async () => {
       const path = await daemon.start();
       assert.equal(path, socketPath);
-      assert.ok(existsSync(socketPath), "socket file should exist");
+      if (process.platform !== "win32") {
+        assert.ok(existsSync(socketPath), "socket file should exist");
+      }
     });
 
     it("writes PID file on start", async () => {
-      assert.ok(existsSync(socketPath + ".pid"), "PID file should exist");
+      const { pidFilePath } = await import("../src/platform.js");
+      assert.ok(existsSync(pidFilePath(socketPath)), "PID file should exist");
     });
 
     it("cleans up files on stop", async () => {
+      const { pidFilePath } = await import("../src/platform.js");
       await daemon.stop();
-      assert.ok(!existsSync(socketPath), "socket file should be removed");
-      assert.ok(!existsSync(socketPath + ".pid"), "PID file should be removed");
+      if (process.platform !== "win32") {
+        assert.ok(!existsSync(socketPath), "socket file should be removed");
+      }
+      assert.ok(
+        !existsSync(pidFilePath(socketPath)),
+        "PID file should be removed",
+      );
     });
   });
 
@@ -114,7 +124,8 @@ describe("Daemon", () => {
 
     it("exposeFolder returns a hyper+http URL", async () => {
       const client = await connectClient();
-      const url = await client.call("exposeFolder", ["/tmp/share"]);
+      const absPath = join(tmpdir(), "share");
+      const url = await client.call("exposeFolder", [absPath]);
       assert.equal(url, "hyper+http://mockshare/");
       client.destroy();
     });
@@ -149,7 +160,7 @@ describe("Daemon", () => {
     let persistStorage;
 
     before(() => {
-      persistSocket = join(tmpdir(), `setkamost-persist-${Date.now()}.sock`);
+      persistSocket = testSocketPath(`persist-${Date.now()}`);
       persistStorage = join(tmpdir(), `setkamost-persist-${Date.now()}-data`);
     });
 

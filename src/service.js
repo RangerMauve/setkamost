@@ -9,8 +9,13 @@ import xdg from "xdg-portable";
 // @ts-ignore default export is callable at runtime but types differ
 const xdgInstance = xdg;
 
-/** @type {"systemd" | "launchd"} */
-const platform = process.platform === "darwin" ? "launchd" : "systemd";
+/** @type {"systemd" | "launchd" | "unsupported"} */
+const platform =
+  process.platform === "darwin"
+    ? "launchd"
+    : process.platform === "win32"
+      ? "unsupported"
+      : "systemd";
 
 const APP_ID = "moe.mauve.setkamost";
 const SERVICE_NAME = `${APP_ID}.daemon`;
@@ -129,6 +134,12 @@ export function runServiceManager(args) {
  * @returns {Promise<{unitPath: string, started: boolean}>}
  */
 export async function installService({ socketPath, start = true }) {
+  if (platform === "unsupported") {
+    throw new Error(
+      "Service management is not supported on Windows. " +
+        "Run the daemon manually with: setkamost daemon start",
+    );
+  }
   const unitPath = unitFilePath();
   const scriptPath = resolve(process.argv[1] ?? "setkamost");
   const content = generateUnitFile(process.execPath, scriptPath, socketPath);
@@ -159,6 +170,9 @@ export async function installService({ socketPath, start = true }) {
  * @returns {Promise<{removed: boolean}>}
  */
 export async function uninstallService() {
+  if (platform === "unsupported") {
+    throw new Error("Service management is not supported on Windows.");
+  }
   const unitPath = unitFilePath();
 
   if (platform === "launchd") {
