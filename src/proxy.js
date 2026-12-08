@@ -2,7 +2,6 @@
 import Hyperdht from "hyperdht";
 import net from "node:net";
 import { makeURL, parseURL } from "./urls.js";
-import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
 import { makeFileServer } from "./fileserver.js";
 
@@ -93,14 +92,10 @@ export class HyperHttpProxy {
 
     const keyPair = Hyperdht.keyPair(seed);
     // TODO: Try to fetch from the port to check if it exists
-    const server = this.#dht.createServer(
-      { reusableSocket: true },
-      (connection) => {
-        const stream = net.connect({ port });
-        // @ts-ignore It's fiiine
-        pipeline([stream, connection, stream]).catch(this.#onError);
-      },
-    );
+    const server = this.#dht.createServer((connection) => {
+      const stream = net.connect({ port });
+      relay(stream, connection, this.#onError);
+    });
 
     await server.listen(keyPair);
 
@@ -130,18 +125,10 @@ export class HyperHttpProxy {
     const publicKey = parseURL(url);
 
     const server = net.createServer({ allowHalfOpen: true }, (stream) => {
-      const connection = this.#dht.connect(publicKey, {
-        reusableSocket: true,
-      });
-
-      connection.on("error", (err) => {
-        this.#onError(err);
-        stream.end();
-      });
+      const connection = this.#dht.connect(publicKey);
 
       connection.once("open", () => {
-        // @ts-ignore It's fiiine
-        pipeline([stream, connection, stream]).catch(this.#onError);
+        relay(stream, connection, this.#onError);
       });
     });
 
@@ -383,6 +370,49 @@ export class HyperHttpProxy {
       this.#loadRemoteProxiesJSON(remoteProxies),
     ]);
   }
+}
+
+/**
+ * Bidirectionally relay data between two duplex streams.
+ * Uses explicit data forwarding instead of pipeline/pipe, which
+ * does not work reliably with DHT streams on Windows.
+ * @param {any} a
+ * @param {any} b
+ * @param {(err: Error) => void} onError
+ */
+function relay(a, b, onError) {
+  a.on(
+    "data",
+    /** @param {any} c */ (c) => {
+      if (!b.write(c)) a.pause();
+      b.once("drain", () => a.resume());
+    },
+  );
+  b.on(
+    "data",
+    /** @param {any} c */ (c) => {
+      if (!a.write(c)) b.pause();
+      a.once("drain", () => b.resume());
+    },
+  );
+  a.on("end", () => b.end());
+  b.on("end", () => a.end());
+  a.on(
+    "error",
+    /** @param {any} e */ (e) => {
+      onError(/** @type {Error} */ (e));
+      b.destroy();
+    },
+  );
+  b.on(
+    "error",
+    /** @param {any} e */ (e) => {
+      onError(/** @type {Error} */ (e));
+      a.destroy();
+    },
+  );
+  a.on("close", () => b.destroy());
+  b.on("close", () => a.destroy());
 }
 
 /**
