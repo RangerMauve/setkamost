@@ -134,6 +134,11 @@ export class HyperHttpProxy {
         reusableSocket: true,
       });
 
+      connection.on("error", (err) => {
+        this.#onError(err);
+        stream.end();
+      });
+
       connection.once("open", () => {
         // @ts-ignore It's fiiine
         pipeline([stream, connection, stream]).catch(this.#onError);
