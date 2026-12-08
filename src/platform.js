@@ -46,12 +46,16 @@ export function pidFilePath(socketPath) {
 
 /**
  * Prepare for the daemon to listen: create directories and clean
- * stale socket files. No-op on Windows (named pipes need neither).
+ * stale socket files. On Windows only creates the PID file directory
+ * (named pipes need no socket dir or stale cleanup).
  * @param {string} socketPath
  * @returns {Promise<void>}
  */
 export async function prepareSocket(socketPath) {
-  if (isWindows()) return;
+  if (isWindows()) {
+    await mkdir(dirname(pidFilePath(socketPath)), { recursive: true });
+    return;
+  }
   await mkdir(dirname(socketPath), { recursive: true });
   if (await fileExists(socketPath)) {
     await unlink(socketPath);
