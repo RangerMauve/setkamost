@@ -127,7 +127,13 @@ export class HyperHttpProxy {
     const server = net.createServer({ allowHalfOpen: true }, (stream) => {
       const connection = this.#dht.connect(publicKey);
 
+      connection.once("error", (err) => {
+        this.#onError(err);
+        stream.end();
+      });
+
       connection.once("open", () => {
+        connection.removeAllListeners("error");
         relay(stream, connection, this.#onError);
       });
     });
