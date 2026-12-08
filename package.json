@@ -1,6 +1,6 @@
 {
   "name": "setkamost",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Expose your HTTP services over peer to peer connections with a friendly electron based graphical interface",
   "keywords": [
     "hypercore",
